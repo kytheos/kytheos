@@ -22,7 +22,9 @@
 #
 # Variables:
 #   KYTHEOS_COMMAND   agent-check, mcp-check, prompt-check, email-header-check, jwt-check,
-#                     domain-check, headers-check, lookalike or guardian (required)
+#                     domain-check, headers-check, lookalike, guardian, or the paid checks
+#                     secrets-check, dependency-check and config-check (signed in plan, needs
+#                     KYTHEOS_TOKEN; each run uses your organisation's credits) (required)
 #   KYTHEOS_ARGS      arguments after the command, split on spaces (default: none)
 #   KYTHEOS_FAIL_ON   info, low, medium, high, critical or none (default: high)
 #   KYTHEOS_SARIF     "true" writes kytheos.sarif (prompt-check and mcp-check); otherwise the
@@ -30,9 +32,17 @@
 #   KYTHEOS_VERSION   release to install, for example v0.1.1 (default: latest release)
 #   KYTHEOS_REQUIRE_VERIFY  "1" refuses to install unless cosign or gh can verify the signature
 #                     (neither is in the default image; the SHA-256 is always checked)
+#   KYTHEOS_TOKEN     an organisation API token (kx_live_...) with the scans:run scope for the
+#                     paid checks, or checks:run for signed in domain-check and headers-check,
+#                     which then run on the Kytheos API with your plan's limits.
+#                     Add it in Settings, CI/CD, Variables as a masked and protected variable,
+#                     never in .gitlab-ci.yml. kytheos reads it from the environment as is.
 #
-# The job prints the readable report, then writes the JSON or SARIF file. GitLab does not read
-# SARIF as a security report, so it is kept as a plain artifact you can download or convert.
+# The check runs once: its JSON (or SARIF) goes to the artifact file and is printed to the job
+# log, and its exit code is the job's. Running it once matters for the paid checks, which use
+# credits per run (they start with --yes, since CI cannot answer the cost question). GitLab
+# does not read SARIF as a security report, so it is kept as a plain artifact you can download
+# or convert.
 
 .kytheos:
   image: debian:bookworm-slim
@@ -60,7 +70,7 @@
     - |
       set -u
       case "$KYTHEOS_COMMAND" in
-        agent-check | mcp-check | prompt-check | email-header-check | jwt-check | domain-check | headers-check | lookalike | guardian) ;;
+        agent-check | mcp-check | prompt-check | email-header-check | jwt-check | domain-check | headers-check | lookalike | guardian | secrets-check | dependency-check | config-check) ;;
         *) echo "Set KYTHEOS_COMMAND to a kytheos check, for example agent-check" >&2; exit 2 ;;
       esac
       if [ "$KYTHEOS_SARIF" = "true" ]; then
@@ -75,17 +85,23 @@
         none | "") ;;
         *) echo "KYTHEOS_FAIL_ON must be info, low, medium, high, critical or none" >&2; exit 2 ;;
       esac
+      paid=""
+      case "$KYTHEOS_COMMAND" in
+        secrets-check | dependency-check | config-check) paid="--yes" ;;
+      esac
       set -f
       code=0
-      # shellcheck disable=SC2086
-      kytheos "$KYTHEOS_COMMAND" $KYTHEOS_ARGS $fail || code=$?
-      # Arguments are split on spaces on purpose (globbing is off); see KYTHEOS_ARGS.
-      # shellcheck disable=SC2086
+      # One run only. Arguments are split on spaces on purpose (globbing is off); see KYTHEOS_ARGS.
       if [ "$KYTHEOS_SARIF" = "true" ]; then
-        kytheos "$KYTHEOS_COMMAND" $KYTHEOS_ARGS --sarif > kytheos.sarif || true
+        out=kytheos.sarif
+        format=--sarif
       else
-        kytheos "$KYTHEOS_COMMAND" $KYTHEOS_ARGS --json > kytheos.json || true
+        out=kytheos.json
+        format=--json
       fi
+      # shellcheck disable=SC2086
+      kytheos "$KYTHEOS_COMMAND" $KYTHEOS_ARGS $format $fail $paid > "$out" || code=$?
+      cat "$out"
       exit "$code"
   artifacts:
     when: always

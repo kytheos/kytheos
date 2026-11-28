@@ -16,14 +16,33 @@
 //! kytheos email-header-check headers.txt  (or - to read standard input)
 //! kytheos jwt-check -                     (token on standard input, kept out of shell history)
 //! kytheos headers-check example.com       (security headers and cookies of one public page)
+//! kytheos login                           (sign in to your Kytheos organisation in the browser)
+//! kytheos whoami                          (organisation, plan and scopes of the sign in)
+//! kytheos credits                         (credit balance, plan and recent use)
+//! kytheos secrets-check ./repo            (paid: zipped here respecting .gitignore, then scanned)
+//! kytheos dependency-check package-lock.json --fail-on high --yes
+//! kytheos config-check infra/ --json
+//! kytheos logout
 //! ```
+//!
+//! Signed in (`kytheos login`, or `KYTHEOS_TOKEN` in CI), `domain-check` and `headers-check` run
+//! on the Kytheos API with the organisation's limits and count in its usage; `--local` runs them
+//! on this computer instead. Offline checks never send anything, signed in or not. See `auth.rs`.
+//!
+//! The paid checks (`secrets-check`, `dependency-check`, `config-check`) need a sign in and use
+//! the organisation's credits: each shows its cost before it starts. See `scan.rs`.
 //!
 //! Every command accepts `--json`, `--no-color` and `--fail-on <severity>`; prompt-check and
 //! mcp-check also accept `--sarif`. Exit codes: 0 clean, 1 findings at or above `--fail-on`,
 //! 2 bad input, 3 internal error. See `output.rs`.
 
+mod auth;
+mod credits;
+mod lock;
 mod output;
 mod sarif;
+mod scan;
+mod store;
 
 mod mcp;
 
@@ -57,6 +76,10 @@ struct Cli {
     /// critical). Without this flag findings never change the exit code.
     #[arg(long, global = true, value_enum, value_name = "SEVERITY")]
     fail_on: Option<FailOn>,
+    /// Start paid runs without asking, whatever they cost (scripts and CI). Each paid run still
+    /// prints its credit cost first.
+    #[arg(long, global = true)]
+    yes: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -67,6 +90,9 @@ enum Command {
     DomainCheck {
         /// Domain to check, for example example.com
         domain: String,
+        /// Run the check on this computer even when signed in.
+        #[arg(long)]
+        local: bool,
     },
     /// Find registered lookalikes of a domain (typos, other endings, look-alike characters).
     Lookalike {
@@ -113,6 +139,39 @@ enum Command {
     HeadersCheck {
         /// The page, for example https://example.com/login or example.com
         url: String,
+        /// Run the check on this computer even when signed in.
+        #[arg(long)]
+        local: bool,
+    },
+    /// Sign in to your Kytheos organisation: approve a code in the browser.
+    Login {
+        /// Print the link without opening the browser.
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// Show the organisation, plan and scopes this computer is signed in with.
+    Whoami,
+    /// Show your organisation's credits: what is available, the plan, expiry and recent use.
+    Credits,
+    /// Sign out: end the sign in at Kytheos and remove it from this computer.
+    Logout,
+    /// Paid, signed in: find leaked keys and tokens in a folder, file or zip. A folder is zipped
+    /// here first, leaving out what .gitignore ignores.
+    SecretsCheck {
+        /// Folder, file or zip to check. Defaults to the current folder.
+        path: Option<String>,
+    },
+    /// Paid, signed in: find known vulnerable packages (OSV) from a lockfile, an SBOM, a
+    /// folder or a zip.
+    DependencyCheck {
+        /// Lockfile, SBOM, folder or zip. Defaults to the current folder.
+        path: Option<String>,
+    },
+    /// Paid, signed in: find misconfigured Dockerfiles, Kubernetes, Terraform and cloud
+    /// templates in a file, folder or zip.
+    ConfigCheck {
+        /// Config file, folder or zip. Defaults to the current folder.
+        path: Option<String>,
     },
     /// Run the Kytheos MCP server on standard input and output, for AI assistants and IDEs.
     Mcp {
@@ -679,8 +738,13 @@ async fn main() -> ExitCode {
     output::init_color(cli.no_color);
     let json = cli.json;
     let fail_on: Option<Severity> = cli.fail_on.map(Severity::from);
+    let paid = scan::RunOptions {
+        json,
+        fail_on,
+        yes: cli.yes,
+    };
     match cli.command {
-        Command::DomainCheck { domain } => {
+        Command::DomainCheck { domain, local } => {
             let domain = match kytheos_domain::normalise(&domain) {
                 Ok(d) => d,
                 Err(e) => {
@@ -688,6 +752,15 @@ async fn main() -> ExitCode {
                     return ExitCode::from(output::EXIT_BAD_INPUT);
                 }
             };
+            if !local {
+                match remote_bearer() {
+                    Err(code) => return code,
+                    Ok(Some(bearer)) => {
+                        return remote_domain_check(&domain, bearer, json, fail_on).await
+                    }
+                    Ok(None) => {}
+                }
+            }
             let (web, doh_client) = match (NativeHttp::new(), NativeHttp::new()) {
                 (Ok(a), Ok(b)) => (a, b),
                 (Err(e), _) | (_, Err(e)) => {
@@ -757,11 +830,77 @@ async fn main() -> ExitCode {
         Command::EmailHeaderCheck { file } => email_header_check(&file, json, fail_on),
         Command::JwtCheck { token } => jwt_check(&token, json, fail_on),
         Command::AgentCheck { paths } => agent_check(&paths, json, fail_on),
-        Command::HeadersCheck { url } => headers_check(&url, json, fail_on).await,
+        Command::HeadersCheck { url, local } => headers_check(&url, local, json, fail_on).await,
+        Command::Login { no_browser } => auth::login(no_browser, json).await,
+        Command::Whoami => auth::whoami(json).await,
+        Command::Credits => credits::show(json).await,
+        Command::Logout => auth::logout(json).await,
+        Command::SecretsCheck { path } => scan::run(scan::Tool::Secrets, path, paid).await,
+        Command::DependencyCheck { path } => scan::run(scan::Tool::Dependency, path, paid).await,
+        Command::ConfigCheck { path } => scan::run(scan::Tool::Config, path, paid).await,
     }
 }
 
-async fn headers_check(input: &str, json: bool, fail_on: Option<Severity>) -> ExitCode {
+/// The bearer to use for a network check, or `None` to run it locally (not signed in).
+fn remote_bearer() -> Result<Option<auth::Bearer>, ExitCode> {
+    match auth::signed_in() {
+        Ok(found) => Ok(found.map(auth::Bearer::new)),
+        Err(f) => Err(f.exit()),
+    }
+}
+
+const REMOTE_NOTE: &str =
+    "Checked on the Kytheos API with your sign in. Add --local to run it on this computer.";
+
+async fn remote_get<T: serde::de::DeserializeOwned>(
+    path_and_query: &str,
+    mut bearer: auth::Bearer,
+) -> Result<T, ExitCode> {
+    let api = auth::api_url().map_err(auth::Fail::exit)?;
+    let http = auth::client().map_err(auth::Fail::exit)?;
+    let value = auth::api_get(&http, &mut bearer, &format!("{api}{path_and_query}"))
+        .await
+        .map_err(auth::Fail::exit)?;
+    serde_json::from_value(value).map_err(|_| {
+        eprintln!("The Kytheos API sent a result this version of kytheos does not understand. Update kytheos, or add --local.");
+        ExitCode::from(output::EXIT_INTERNAL)
+    })
+}
+
+fn query(pairs: &[(&str, &str)]) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish()
+}
+
+async fn remote_domain_check(
+    domain: &str,
+    bearer: auth::Bearer,
+    json: bool,
+    fail_on: Option<Severity>,
+) -> ExitCode {
+    let path = format!("/v1/domain-check?{}", query(&[("domain", domain)]));
+    let report: Report = match remote_get(&path, bearer).await {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    if json {
+        if let Err(code) = print_json(&report) {
+            return code;
+        }
+    } else {
+        print_report(&report);
+        eprintln!("{REMOTE_NOTE}");
+    }
+    exit_for(worst_severity(&report.checks), fail_on)
+}
+
+async fn headers_check(
+    input: &str,
+    local: bool,
+    json: bool,
+    fail_on: Option<Severity>,
+) -> ExitCode {
     let parsed = match kytheos_headers::parse(input) {
         Ok(p) => p,
         Err(e) => {
@@ -769,6 +908,25 @@ async fn headers_check(input: &str, json: bool, fail_on: Option<Severity>) -> Ex
             return ExitCode::from(output::EXIT_BAD_INPUT);
         }
     };
+    if !local {
+        match remote_bearer() {
+            Err(code) => return code,
+            Ok(Some(bearer)) => {
+                let path = format!("/v1/headers-check?{}", query(&[("url", input.trim())]));
+                return match remote_get::<kytheos_headers::HeadersResult>(&path, bearer).await {
+                    Ok(r) => {
+                        let code = print_headers(&r, json, fail_on);
+                        if !json {
+                            eprintln!("{REMOTE_NOTE}");
+                        }
+                        code
+                    }
+                    Err(code) => code,
+                };
+            }
+            Ok(None) => {}
+        }
+    }
     let (web, doh_client) = match (NativeHttp::with_cap(MAX_HEADERS_BODY), NativeHttp::new()) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) => {
@@ -778,8 +936,16 @@ async fn headers_check(input: &str, json: bool, fail_on: Option<Severity>) -> Ex
     };
     let dns = DohResolver::new(doh_client);
     let r = kytheos_headers::check(&parsed, &dns, &web).await;
+    print_headers(&r, json, fail_on)
+}
+
+fn print_headers(
+    r: &kytheos_headers::HeadersResult,
+    json: bool,
+    fail_on: Option<Severity>,
+) -> ExitCode {
     if json {
-        if let Err(code) = print_json(&r) {
+        if let Err(code) = print_json(r) {
             return code;
         }
     } else {

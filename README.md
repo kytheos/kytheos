@@ -33,6 +33,11 @@ CycloneDX SBOM.
 | `kytheos email-header-check <file or ->` | Spoofing and phishing signs in email headers | no |
 | `kytheos jwt-check -` | Weak settings in a JSON web token (decoded locally, never verified or sent) | no |
 | `kytheos mcp` | A local MCP server that gives Ai assistants these checks | no |
+| `kytheos login` / `whoami` / `logout` | Sign in to your Kytheos organisation | yes |
+| `kytheos credits` | Your organisation's credits, plan and recent use | yes |
+| `kytheos secrets-check [path]` | Signed in plan, paid: leaked keys and tokens in a folder, file or zip | yes, uploads |
+| `kytheos dependency-check [path]` | Signed in plan, paid: known vulnerable packages (OSV) | yes, uploads |
+| `kytheos config-check [path]` | Signed in plan, paid: misconfigured Docker, Kubernetes, Terraform, cloud templates | yes, uploads |
 
 Every check shows what it found, the evidence and how to fix it.
 
@@ -47,6 +52,72 @@ Every check shows what it found, the evidence and how to fix it.
 
 Exit codes: `0` ran with nothing at or above `--fail-on`, `1` findings, `2` bad input, `3`
 internal error.
+
+## Sign in to your organisation
+
+Sign in to use your Kytheos organisation from the terminal. Checks you run signed in count in the
+organisation's usage in the console, and run with your plan's higher limits.
+
+```sh
+kytheos login      # shows a code and opens app.kytheos.com/device; approve it there
+kytheos whoami     # organisation, plan and scopes
+kytheos credits    # credits available, monthly free credits and recent use
+kytheos logout     # ends the sign in at Kytheos and removes it from this computer
+```
+
+`kytheos login` uses the OAuth device flow: the terminal shows a short code, you check it matches
+the one in the browser, pick the organisation and approve. Add `--no-browser` to only print the
+link (for a remote shell). The sign in is kept in the system keychain (macOS Keychain, Windows
+Credential Manager, or the Secret Service on Linux). Where no keychain is available, it is kept in
+`credentials.json` in your config folder (`~/.config/kytheos`, `~/Library/Application Support/kytheos`
+or `%APPDATA%\kytheos`), readable only by you, and the command says so. Access tokens last one
+hour and renew themselves; the sign in lasts 30 days from its last use.
+
+Signed in, `domain-check` and `headers-check` run on the Kytheos API for your organisation. Add
+`--local` to run them on this computer instead. The offline checks (`prompt-check`, `mcp-check`,
+`agent-check`, `email-header-check`, `jwt-check`) stay on this computer, signed in or not.
+
+In CI, create an organisation API token on the API tokens page of the console and set it as
+`KYTHEOS_TOKEN`. It takes precedence over a `kytheos login` on the same machine.
+
+| Variable | Effect |
+| --- | --- |
+| `KYTHEOS_TOKEN` | An organisation API token (`kx_live_...`) for CI. Used instead of a stored sign in |
+| `KYTHEOS_CONSOLE_URL` | Console to sign in to (default `https://app.kytheos.com`) |
+| `KYTHEOS_API_URL` | API for signed in checks (default `https://api.kytheos.com`) |
+| `KYTHEOS_CREDENTIAL_STORE` | `keychain`, `file` or `auto` (default): where `kytheos login` keeps the sign in |
+| `KYTHEOS_CONFIG_DIR` | Config folder for the credentials file |
+
+Tokens only travel over HTTPS: a console or API address with plain `http://` is accepted only for
+`localhost`.
+
+## Paid checks (signed in plan)
+
+Part of the signed in plan, in development: they work once the Kytheos console opens. Each run
+uses your organisation's credits.
+
+```sh
+kytheos secrets-check                         # this folder, zipped here, respecting .gitignore
+kytheos dependency-check package-lock.json
+kytheos config-check infra/ --json --fail-on high
+kytheos secrets-check repo.zip --yes          # in CI: start without asking
+```
+
+- A folder is zipped on your computer first. Files ignored by `.gitignore`, `.ignore`,
+  `.kytheosignore` and git's excludes are left out, and so is `.git`; dot files such as `.env`
+  are kept, because that is where secrets hide. Symbolic links are not followed. A zip is sent as
+  it is. Uploads are capped at 25 MB and 20,000 files.
+- Before anything is sent, the command prints what the run costs and what your organisation has
+  available. Runs of 10 credits or more ask first; `--yes` answers in scripts and CI.
+- It waits for the report and prints it like any other check (`--json` for the whole result,
+  `--fail-on` for the exit code). A run that does not finish is refunded. The upload is deleted
+  when the scan ends.
+- You need a sign in with the `scans:run` scope: `kytheos login` (Owners, Admins and Members get
+  it), or an organisation API token with `scans:run` in `KYTHEOS_TOKEN`.
+
+When several kytheos commands start at once, they take turns renewing the sign in through a lock
+file in the config folder, so a parallel CI job never ends your sign in by using a refresh token
+twice.
 
 ## In CI
 
@@ -65,7 +136,7 @@ jobs:
     runs-on: ubuntu-latest   # or macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kytheos/kytheos@v0.1.3
+      - uses: kytheos/kytheos@v0.1.4
         with:
           command: agent-check      # AGENTS.md, CLAUDE.md, rules files, agent settings, MCP
           fail-on: high
@@ -80,7 +151,7 @@ Send MCP config findings to GitHub code scanning (the job then also needs
       security-events: write
     steps:
       - uses: actions/checkout@v4
-      - uses: kytheos/kytheos@v0.1.3
+      - uses: kytheos/kytheos@v0.1.4
         with:
           command: mcp-check
           args: .mcp.json
@@ -97,6 +168,8 @@ Send MCP config findings to GitHub code scanning (the job then also needs
 | `upload-sarif` | `true` | Set to `false` to keep the SARIF file without uploading it |
 | `version` | the action's tag | CLI release to install; with `@main` or a commit, the latest release |
 | `verify` | `true` | Refuse to install unless `gh` verifies the GitHub build attestation |
+| `kytheos-token` | none | Organisation API token, given to the check as `KYTHEOS_TOKEN`: `${{ secrets.KYTHEOS_TOKEN }}` |
+| `token` | job token | Token `gh` uses to read the build attestation (not your Kytheos token) |
 
 Outputs: `exit-code`, `sarif-file`, `version`. The action installs with
 `packaging/install/install.sh` from the same tag, so the action and the program it runs are the
@@ -146,7 +219,11 @@ kytheos-mcp-check:
 Variables: `KYTHEOS_COMMAND`, `KYTHEOS_ARGS`, `KYTHEOS_FAIL_ON` (default `high`),
 `KYTHEOS_SARIF`, `KYTHEOS_VERSION` (default latest). The job keeps `kytheos.json` or
 `kytheos.sarif` as an artifact. GitLab does not read SARIF as a security report, so it is a plain
-download.
+download. For signed in checks, add `KYTHEOS_TOKEN` (an organisation API token) in Settings, CI/CD,
+Variables as a masked and protected variable; the job passes it to `kytheos` unchanged. The job
+runs the check once, prints its JSON to the log and ends with its exit code; paid checks
+(`secrets-check`, `dependency-check`, `config-check`) start with `--yes`, so each pipeline uses
+credits once.
 
 ### Any other CI
 

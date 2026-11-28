@@ -1,6 +1,6 @@
 # Kytheos GitHub Action: install the kytheos command line tool and run one check.
 #
-#   - uses: kytheos/kytheos@v0.1.3
+#   - uses: kytheos/kytheos@v0.1.4
 #     with:
 #       command: agent-check
 #
@@ -9,8 +9,10 @@
 #
 # Permissions the calling job needs: `contents: read`, plus `security-events: write` only when
 # `sarif` is true and the results are uploaded to code scanning. Inputs are passed to the shell
-# through environment variables, never pasted into scripts, and the token is only handed to `gh`
-# to check the build attestation.
+# through environment variables, never pasted into scripts, and the `token` input is only handed
+# to `gh` to check the build attestation. `kytheos-token` (an organisation API token for signed in
+# checks) reaches only the check step, as KYTHEOS_TOKEN. It is a separate input on purpose:
+# `token` already defaults to the job's GitHub token, which must never be sent to Kytheos.
 name: Kytheos security checks
 description: Run Kytheos checks (agent setup, MCP config, system prompt and more) in CI, offline.
 author: Kytheos
@@ -22,7 +24,9 @@ inputs:
   command:
     description: >-
       The kytheos command to run: agent-check, mcp-check, prompt-check, email-header-check,
-      jwt-check, domain-check, headers-check, lookalike or guardian.
+      jwt-check, domain-check, headers-check, lookalike, guardian, or the paid checks
+      secrets-check, dependency-check and config-check (signed in plan: they need kytheos-token
+      with the scans:run scope and use your organisation's credits on each run).
     required: true
   args:
     description: >-
@@ -56,7 +60,7 @@ inputs:
   version:
     description: >-
       Release of the CLI to install, for example v0.1.1. Default: the release this action is
-      pinned to when you use a version tag (kytheos/kytheos@v0.1.3), otherwise the latest release.
+      pinned to when you use a version tag (kytheos/kytheos@v0.1.4), otherwise the latest release.
     required: false
     default: ""
   verify:
@@ -69,6 +73,14 @@ inputs:
     description: Token gh uses to read the build attestation. The default job token is enough.
     required: false
     default: ${{ github.token }}
+  kytheos-token:
+    description: >-
+      Kytheos organisation API token (kx_live_...), from the API tokens page of the console. Pass
+      it from a secret, for example secrets.KYTHEOS_TOKEN. Given to the check as KYTHEOS_TOKEN, so
+      domain-check and headers-check run on the Kytheos API with your plan's limits and show in
+      your organisation's usage. Offline checks never send anything.
+    required: false
+    default: ""
 
 outputs:
   exit-code:
@@ -130,17 +142,28 @@ runs:
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_SARIF: ${{ inputs.sarif }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_KYTHEOS_TOKEN: ${{ inputs.kytheos-token }}
         NO_COLOR: "1"
       run: |
         set +e -uo pipefail  # the runner starts bash with -e; keep going to record the exit code
+        # Only a token the caller passed is used; an empty input leaves the check anonymous.
+        if [ -n "$INPUT_KYTHEOS_TOKEN" ]; then
+          echo "::add-mask::$INPUT_KYTHEOS_TOKEN"
+          export KYTHEOS_TOKEN="$INPUT_KYTHEOS_TOKEN"
+        fi
+        unset INPUT_KYTHEOS_TOKEN
         case "$INPUT_COMMAND" in
-          agent-check | mcp-check | prompt-check | email-header-check | jwt-check | domain-check | headers-check | lookalike | guardian) ;;
+          agent-check | mcp-check | prompt-check | email-header-check | jwt-check | domain-check | headers-check | lookalike | guardian | secrets-check | dependency-check | config-check) ;;
           *)
-            echo "::error::Unknown command '$INPUT_COMMAND'. Use agent-check, mcp-check, prompt-check, email-header-check, jwt-check, domain-check, headers-check, lookalike or guardian."
+            echo "::error::Unknown command '$INPUT_COMMAND'. Use agent-check, mcp-check, prompt-check, email-header-check, jwt-check, domain-check, headers-check, lookalike, guardian, secrets-check, dependency-check or config-check."
             exit 2
             ;;
         esac
         cmd=(kytheos "$INPUT_COMMAND")
+        # Paid checks print their credit cost and start without a question in CI.
+        case "$INPUT_COMMAND" in
+          secrets-check | dependency-check | config-check) cmd+=(--yes) ;;
+        esac
         case "$INPUT_FAIL_ON" in
           info | low | medium | high | critical) cmd+=(--fail-on "$INPUT_FAIL_ON") ;;
           none | "") ;;

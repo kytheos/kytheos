@@ -707,3 +707,268 @@ fn legacy_http_flow_works_without_sessions() {
     ));
     assert_eq!(parse.status, 400);
 }
+
+/* ─────────────────────────── paid tools (M4) ─────────────────────────── */
+
+use crate::paid::{zip_stored, ScanInput, ScanOutcome, ScanTool};
+use std::cell::RefCell;
+
+/// A signed in host that records what it would upload and answers from a script.
+struct PaidHost {
+    uploads: RefCell<Vec<(ScanTool, ScanInput)>>,
+    answer: ScanOutcome,
+}
+
+impl Host for PaidHost {
+    type Dns = NoNet;
+    type Web = NoNet;
+    fn dns(&self) -> &NoNet {
+        &NoNet
+    }
+    fn web(&self) -> &NoNet {
+        &NoNet
+    }
+    async fn rdap(&self) -> Option<kytheos_guardian::Bootstrap> {
+        None
+    }
+    fn now_unix(&self) -> i64 {
+        1_800_000_000
+    }
+    fn lookalike_page_size(&self) -> usize {
+        15
+    }
+    async fn scan(&self, tool: ScanTool, input: ScanInput) -> Result<ScanOutcome, String> {
+        self.uploads.borrow_mut().push((tool, input));
+        Ok(self.answer.clone())
+    }
+    async fn scan_result(&self, _tool: ScanTool, id: &str) -> Result<ScanOutcome, String> {
+        Ok(ScanOutcome::Running { id: id.into() })
+    }
+}
+
+fn paid_host(answer: ScanOutcome) -> PaidHost {
+    PaidHost {
+        uploads: RefCell::new(Vec::new()),
+        answer,
+    }
+}
+
+fn paid_config() -> Config {
+    Config::all("0.1.0").with_paid()
+}
+
+fn paid_call(host: &PaidHost, tool: &str, args: Value) -> Value {
+    let bytes = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+        "params": { "name": tool, "arguments": args, "_meta": modern_meta() }
+    }))
+    .unwrap_or_default();
+    let r = block_on(handle_bytes(&paid_config(), host, &bytes));
+    result(&r).clone()
+}
+
+fn done_job() -> ScanOutcome {
+    ScanOutcome::Done(json!({
+        "id": "0123456789abcdef0123456789abcdef",
+        "status": "done",
+        "report": {
+            "subject": "upload files.zip", "kind": "secrets-check", "engine_version": "t",
+            "score": {"points": 70, "grade": "C", "incomplete": false},
+            "checks": [{"id": "s1", "title": "AWS access key", "status": "fail", "severity": "high",
+                        "summary": "A key", "evidence": [], "fix": "Revoke it.", "reference": null}]
+        }
+    }))
+}
+
+#[test]
+fn paid_tools_are_listed_only_for_signed_in_hosts_and_pinned() {
+    let free = tools_list(&config(), true);
+    assert_eq!(free["tools"].as_array().map(Vec::len), Some(5));
+    let list = tools_list(&paid_config(), false);
+    let names: Vec<&str> = list["tools"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|t| t["name"].as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(
+        &names[5..],
+        [
+            "secrets_check",
+            "dependency_check",
+            "config_check",
+            "scan_result"
+        ]
+    );
+    for t in list["tools"].as_array().cloned().unwrap_or_default() {
+        let d = t["description"].as_str().unwrap_or_default();
+        assert!(d.len() < 700 && !d.contains('\n'));
+        assert_eq!(t["inputSchema"]["additionalProperties"], false);
+    }
+    let paid = &list["tools"][5];
+    assert_eq!(paid["annotations"]["readOnlyHint"], false);
+    assert_eq!(paid["annotations"]["idempotentHint"], false);
+    let text = serde_json::to_string(&list["tools"]).unwrap_or_default();
+    assert_eq!(
+        format!("{:016x}", fnv(&text)),
+        "b7920de1e905d256",
+        "signed in tool definitions changed"
+    );
+}
+
+#[test]
+fn own_signed_in_tool_list_passes_kytheos_mcp_check() {
+    let list = tools_list(&paid_config(), true);
+    let r = kytheos_mcpcheck::check_config(&serde_json::to_string(&list).unwrap_or_default());
+    let Ok(r) = r else {
+        panic!("mcp-check could not read our tool list");
+    };
+    assert_eq!(r.tools.len(), 9);
+    for c in &r.report.checks {
+        assert!(
+            matches!(
+                c.status,
+                kytheos_core::Status::Pass | kytheos_core::Status::Info
+            ),
+            "{} is {:?}: {}",
+            c.id,
+            c.status,
+            c.summary
+        );
+    }
+}
+
+#[test]
+fn hosts_without_a_token_refuse_paid_tools() {
+    // The free config does not offer them at all.
+    let r = send(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "secrets_check", "arguments": { "path": "." } } }));
+    assert_eq!(error_code(&r), code::INVALID_PARAMS);
+    // A host that lists them without a token still refuses, through the default.
+    let bytes = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "secrets_check", "arguments": { "path": "." } } }))
+    .unwrap_or_default();
+    let r = block_on(handle_bytes(&paid_config(), &TestHost::new(), &bytes));
+    assert_eq!(result(&r)["isError"], true);
+    assert!(result(&r)["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("signed in"));
+}
+
+#[test]
+fn files_are_zipped_and_the_report_comes_back() {
+    let host = paid_host(done_job());
+    let res = paid_call(
+        &host,
+        "secrets_check",
+        json!({ "files": [
+            { "path": "src/app.js", "content": "const k = 'AKIA...';" },
+            { "path": ".env", "content": "TOKEN=x" }
+        ] }),
+    );
+    assert_eq!(res["isError"], false);
+    assert_eq!(
+        res["structuredContent"]["result"]["checks"][0]["title"],
+        "AWS access key"
+    );
+    let uploads = host.uploads.borrow();
+    let (tool, input) = &uploads[0];
+    assert_eq!(*tool, ScanTool::Secrets);
+    let ScanInput::Upload {
+        bytes,
+        filename,
+        content_type,
+    } = input
+    else {
+        panic!("expected an upload");
+    };
+    assert_eq!(
+        (filename.as_str(), *content_type),
+        ("files.zip", "application/zip")
+    );
+    assert!(bytes.starts_with(b"PK\x03\x04"));
+    assert!(bytes.windows(10).any(|w| w == b"src/app.js"));
+}
+
+#[test]
+fn one_file_goes_as_it_is_for_dependency_and_config_checks() {
+    let host = paid_host(ScanOutcome::Running {
+        id: "0123456789abcdef0123456789abcdef".into(),
+    });
+    let res = paid_call(
+        &host,
+        "dependency_check",
+        json!({ "files": [{ "path": "app/package-lock.json", "content": "{}" }] }),
+    );
+    assert!(res["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("Call scan_result"));
+    let uploads = host.uploads.borrow();
+    assert_eq!(
+        uploads[0].1,
+        ScanInput::Upload {
+            bytes: b"{}".to_vec(),
+            filename: "package-lock.json".into(),
+            content_type: "application/octet-stream"
+        }
+    );
+    let r = paid_call(
+        &host,
+        "scan_result",
+        json!({ "tool": "dependency-check", "id": "0123456789ABCDEF0123456789abcdef" }),
+    );
+    assert_eq!(r["structuredContent"]["result"]["status"], "running");
+}
+
+#[test]
+fn paid_arguments_are_checked_before_the_host_is_asked() {
+    let host = paid_host(done_job());
+    for (tool, args) in [
+        ("secrets_check", json!({})),
+        ("secrets_check", json!({ "files": [], })),
+        (
+            "secrets_check",
+            json!({ "files": [{ "path": "../etc/passwd", "content": "x" }] }),
+        ),
+        (
+            "secrets_check",
+            json!({ "files": [{ "path": "/abs", "content": "x" }] }),
+        ),
+        (
+            "secrets_check",
+            json!({ "files": [{ "path": "C:/x", "content": "x" }] }),
+        ),
+        (
+            "secrets_check",
+            json!({ "files": [{ "path": "a", "content": "x", "mode": 7 }] }),
+        ),
+        (
+            "secrets_check",
+            json!({ "files": [{ "path": "a", "content": "x" }], "path": "." }),
+        ),
+        ("config_check", json!({ "path": 5 })),
+        (
+            "scan_result",
+            json!({ "tool": "exposure", "id": "0123456789abcdef0123456789abcdef" }),
+        ),
+        (
+            "scan_result",
+            json!({ "tool": "config-check", "id": "short" }),
+        ),
+    ] {
+        let res = paid_call(&host, tool, args.clone());
+        assert_eq!(res["isError"], true, "{tool} {args}");
+    }
+    assert!(host.uploads.borrow().is_empty());
+}
+
+#[test]
+fn the_zip_writer_makes_a_valid_archive() {
+    let z = zip_stored(&[("a.txt", b"hello"), ("dir/b.txt", b"")]);
+    // End of central directory with two entries.
+    let eocd = &z[z.len() - 22..];
+    assert_eq!(&eocd[..4], &[0x50, 0x4b, 0x05, 0x06]);
+    assert_eq!(u16::from_le_bytes([eocd[10], eocd[11]]), 2);
+    // CRC-32 of "hello" is 0x3610a686.
+    assert_eq!(&z[14..18], &0x3610_a686u32.to_le_bytes());
+}

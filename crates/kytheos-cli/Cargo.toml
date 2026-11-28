@@ -1,6 +1,6 @@
 [package]
 name = "kytheos-cli"
-version = "0.1.3"
+version = "0.1.4"
 description = "Kytheos command line: run Kytheos checks from a terminal."
 edition.workspace = true
 rust-version.workspace = true
@@ -33,6 +33,22 @@ serde_json.workspace = true
 clap = { version = "4.6.7", features = ["derive"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
 tokio = { version = "1.53.1", features = ["rt", "macros", "time"] }
+url.workspace = true
+# Paid checks (platform plan M4): zip a folder locally, respecting .gitignore, before upload.
+ignore = "0.4.35"
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+
+# OS keychain for `kytheos login` (MIT OR Apache-2.0). Only the native store of each platform is
+# compiled in: macOS Keychain, Windows Credential Manager, and the Secret Service on Linux through
+# zbus (pure Rust, no libdbus). Other platforms use the 0600 file in the config folder.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }
 
 [dev-dependencies]
 serde.workspace = true

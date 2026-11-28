@@ -24,6 +24,32 @@ never graded.
 
 Agent check (`agent_check`) comes later.
 
+### Paid tools for signed in organisations
+
+Status: in development (platform plan M4; they need the console to be deployed). Offered only
+when the server holds a Kytheos organisation token:
+
+| Tool | What it does |
+| --- | --- |
+| `secrets_check` | Leaked keys and tokens in code |
+| `dependency_check` | Known vulnerable packages (OSV) in lockfiles, SBOMs or a project |
+| `config_check` | Misconfigured Dockerfiles, Kubernetes, Terraform and cloud templates |
+| `scan_result` | The report of a scan that was still running when its tool returned |
+
+- **Local** (`kytheos mcp`): set `KYTHEOS_TOKEN` (an organisation API token with the `scans:run`
+  scope) in the server's environment. The tools take `files` (path and text content) or a `path`
+  on your computer, which is zipped there respecting `.gitignore`.
+- **Remote** (`mcp.kytheos.com`): send `Authorization: Bearer kx_live_...`. The token is
+  forwarded only to api.kytheos.com, which checks it, applies the plan's limits and charges the
+  credits; the Worker keeps nothing. Only `files` work (a remote server cannot read your
+  folders). OAuth sign in through app.kytheos.com comes later.
+- Each run uses the organisation's credits at the price on its Credits page, the same as
+  `kytheos secrets-check` and the API, and a run that does not finish is refunded. A call waits up
+  to a minute (local) or 25 seconds (remote) for the report, then returns the job id for
+  `scan_result`. These tools are not marked read only or idempotent, because they spend credits.
+- The signed in tool list is pinned by a hash in `crates/kytheos-mcp/src/tests.rs` and passes our
+  own `mcp-check`, like the free list.
+
 ## Local or remote
 
 | | Local: `kytheos mcp` | Remote: `https://mcp.kytheos.com/mcp` |
@@ -31,7 +57,7 @@ Agent check (`agent_check`) comes later.
 | Install | The `kytheos` CLI | Nothing |
 | Transport | stdio | Streamable HTTP |
 | Prompt and config checks | Run on your computer; nothing leaves it | Run on Kytheos servers; never logged, cached or stored |
-| Account | None | None |
+| Account | None (paid tools: `KYTHEOS_TOKEN`) | None (paid tools: a bearer token) |
 | Limits | None | 20 tool calls per minute per network |
 
 Use the local server for system prompts and MCP configs: they often hold business rules and

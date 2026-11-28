@@ -21,7 +21,7 @@ pub mod target;
 use fetch::{Fetched, Hop, Outcome, Stop};
 use kytheos_core::net::{Http, Resolver};
 use kytheos_core::{Check, Report, Severity, Status};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use kytheos_core;
 pub use target::{parse, Parsed, Target, TargetError};
@@ -29,7 +29,7 @@ pub use target::{parse, Parsed, Target, TargetError};
 pub const ENGINE_VERSION: &str = concat!("headers-check/", env!("CARGO_PKG_VERSION"));
 
 /// The result of one check: the graded report and what was fetched.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeadersResult {
     pub report: Report,
     /// The address checked, normalised (always https).

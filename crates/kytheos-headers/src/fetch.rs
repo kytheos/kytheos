@@ -9,7 +9,7 @@ use crate::ip;
 use crate::target::{self, Target, TargetError};
 use futures::future::join;
 use kytheos_core::net::{Http, HttpResponse, NetError, RecordType, Resolver};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
 /// Most redirects followed before we give up.
@@ -22,7 +22,7 @@ pub const PROBE_ORIGIN: &str = "https://origin-check.kytheos.com";
 const ACCEPT: &str = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8";
 
 /// One redirect we followed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hop {
     /// The address requested.
     pub url: String,

@@ -14,6 +14,9 @@
 //! semantics, so today's clients keep working. No state is kept between
 //! messages in either era.
 //!
+//! Paid tools (`secrets_check`, `dependency_check`, `config_check`, `scan_result`) are listed
+//! only with [`Config::with_paid`], for a host holding a Kytheos token; see [`paid`].
+//!
 //! Methods: `server/discover`, `initialize`, `ping` (legacy only),
 //! `tools/list` and `tools/call`. Notifications are accepted and ignored.
 //! Everything else is "method not found".
@@ -31,6 +34,7 @@
 
 pub mod http;
 pub mod output;
+pub mod paid;
 pub mod tools;
 
 use kytheos_core::net::{Http, Resolver};
@@ -87,6 +91,23 @@ pub trait Host {
     async fn admit(&self, _tool: ToolName) -> bool {
         true
     }
+    /// Run a paid scan with the host's Kytheos token (platform plan M4). Hosts without a token
+    /// never list the paid tools; this default refuses anyway.
+    async fn scan(
+        &self,
+        _tool: paid::ScanTool,
+        _input: paid::ScanInput,
+    ) -> Result<paid::ScanOutcome, String> {
+        Err(paid::NOT_SIGNED_IN.to_string())
+    }
+    /// The state of a paid scan that was still running.
+    async fn scan_result(
+        &self,
+        _tool: paid::ScanTool,
+        _id: &str,
+    ) -> Result<paid::ScanOutcome, String> {
+        Err(paid::NOT_SIGNED_IN.to_string())
+    }
 }
 
 /// Which tools a server offers and how it names itself.
@@ -117,6 +138,12 @@ impl Config {
                 .collect(),
             version,
         }
+    }
+
+    /// Add the paid tools, for a host that holds a Kytheos token.
+    pub fn with_paid(mut self) -> Self {
+        self.tools.extend(ToolName::PAID);
+        self
     }
 
     fn server_info(&self) -> Value {

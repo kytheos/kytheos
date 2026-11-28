@@ -25,6 +25,11 @@ pub enum ToolName {
     LookalikeDomains,
     PromptCheck,
     McpConfigCheck,
+    /// Paid, signed in only (src/paid.rs).
+    SecretsCheck,
+    DependencyCheck,
+    ConfigCheck,
+    ScanResult,
 }
 
 impl ToolName {
@@ -37,6 +42,19 @@ impl ToolName {
         ToolName::McpConfigCheck,
     ];
 
+    /// The paid tools, listed only when the host holds a Kytheos token, in this order.
+    pub const PAID: [ToolName; 4] = [
+        ToolName::SecretsCheck,
+        ToolName::DependencyCheck,
+        ToolName::ConfigCheck,
+        ToolName::ScanResult,
+    ];
+
+    /// True for the paid tools.
+    pub fn is_paid(self) -> bool {
+        ToolName::PAID.contains(&self)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             ToolName::GuardianCheck => "guardian_check",
@@ -44,19 +62,23 @@ impl ToolName {
             ToolName::LookalikeDomains => "lookalike_domains",
             ToolName::PromptCheck => "prompt_check",
             ToolName::McpConfigCheck => "mcp_config_check",
+            ToolName::SecretsCheck => "secrets_check",
+            ToolName::DependencyCheck => "dependency_check",
+            ToolName::ConfigCheck => "config_check",
+            ToolName::ScanResult => "scan_result",
         }
     }
 
     pub fn from_name(name: &str) -> Option<ToolName> {
-        ToolName::ALL.into_iter().find(|t| t.as_str() == name)
+        ToolName::ALL
+            .into_iter()
+            .chain(ToolName::PAID)
+            .find(|t| t.as_str() == name)
     }
 
     /// False for the offline tools, which never touch the network.
     pub fn uses_network(self) -> bool {
-        matches!(
-            self,
-            ToolName::GuardianCheck | ToolName::DomainCheck | ToolName::LookalikeDomains
-        )
+        !matches!(self, ToolName::PromptCheck | ToolName::McpConfigCheck)
     }
 
     fn title(self) -> &'static str {
@@ -66,6 +88,10 @@ impl ToolName {
             ToolName::LookalikeDomains => "Lookalike domain finder",
             ToolName::PromptCheck => "AI prompt safety check",
             ToolName::McpConfigCheck => "MCP config check",
+            ToolName::SecretsCheck => "Secrets check (paid)",
+            ToolName::DependencyCheck => "Dependency check (paid)",
+            ToolName::ConfigCheck => "Config check (paid)",
+            ToolName::ScanResult => "Scan result",
         }
     }
 
@@ -110,6 +136,29 @@ impl ToolName {
                  command execution tools, unencrypted connections and tools set to run with no \
                  approval. Returns a grade with evidence and fixes. Nothing is run, installed \
                  or contacted, nothing is stored, and secrets are masked in the result."
+            }
+            ToolName::SecretsCheck => {
+                "Finds leaked keys, tokens and passwords in code on the Kytheos scanner (gitleaks \
+                 rules). Paid: each run uses your organisation's credits at the price on its \
+                 Credits page. Pass files as text, or (local server only) a path to a file or \
+                 folder, which is zipped respecting .gitignore. Found secrets are masked in the \
+                 report, and the upload is deleted when the scan ends."
+            }
+            ToolName::DependencyCheck => {
+                "Finds known vulnerable packages (OSV database) in lockfiles, SBOMs or a project \
+                 on the Kytheos scanner. Paid: each run uses your organisation's credits at the \
+                 price on its Credits page. Pass files as text, or (local server only) a path to \
+                 a lockfile or folder. The upload is deleted when the scan ends."
+            }
+            ToolName::ConfigCheck => {
+                "Finds misconfigured Dockerfiles, Kubernetes manifests, Terraform and cloud \
+                 templates on the Kytheos scanner. Paid: each run uses your organisation's credits \
+                 at the price on its Credits page. Pass files as text, or (local server only) a \
+                 path to a file or folder. The upload is deleted when the scan ends."
+            }
+            ToolName::ScanResult => {
+                "Gets the report of a paid scan that was still running when its tool returned. \
+                 Pass the tool and the job id from that result. Uses no credits."
             }
         }
     }
@@ -194,6 +243,63 @@ impl ToolName {
                 "required": ["config"],
                 "additionalProperties": false
             }),
+            ToolName::SecretsCheck | ToolName::DependencyCheck | ToolName::ConfigCheck => json!({
+                "type": "object",
+                "properties": {
+                    "files": {
+                        "type": "array",
+                        "description": "The files to check, each with its relative path and its text content.",
+                        "minItems": 1,
+                        "maxItems": crate::paid::MAX_FILES,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": {
+                                    "type": "string",
+                                    "description": "Relative path, for example src/app.js.",
+                                    "minLength": 1,
+                                    "maxLength": crate::paid::MAX_PATH_CHARS
+                                },
+                                "content": {
+                                    "type": "string",
+                                    "description": "The file's text.",
+                                    "maxLength": crate::paid::MAX_CONTENT_CHARS
+                                }
+                            },
+                            "required": ["path", "content"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "Local server only: a file or folder on this computer to zip and check.",
+                        "minLength": 1,
+                        "maxLength": 1024
+                    }
+                },
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": false
+            }),
+            ToolName::ScanResult => json!({
+                "type": "object",
+                "properties": {
+                    "tool": {
+                        "type": "string",
+                        "description": "The check that started the scan.",
+                        "enum": ["secrets-check", "dependency-check", "config-check"],
+                        "maxLength": 20
+                    },
+                    "id": {
+                        "type": "string",
+                        "description": "The job id from the scan's result.",
+                        "minLength": 32,
+                        "maxLength": 32
+                    }
+                },
+                "required": ["tool", "id"],
+                "additionalProperties": false
+            }),
         }
     }
 
@@ -206,9 +312,11 @@ impl ToolName {
             "inputSchema": self.input_schema(),
             "annotations": {
                 "title": self.title(),
-                "readOnlyHint": true,
+                // Paid runs change nothing on your side but do spend credits, so they are not
+                // marked read only or idempotent.
+                "readOnlyHint": !self.is_paid() || self == ToolName::ScanResult,
                 "destructiveHint": false,
-                "idempotentHint": true,
+                "idempotentHint": !self.is_paid() || self == ToolName::ScanResult,
                 "openWorldHint": self.uses_network()
             }
         })
@@ -279,6 +387,9 @@ async fn run<H: Host>(
     args: &Map<String, Value>,
     host: &H,
 ) -> Result<Value, String> {
+    if tool.is_paid() {
+        return run_paid(tool, args, host).await;
+    }
     // Validate everything before the rate limit and before any engine runs.
     let input = Input::parse(tool, args)?;
     if !host.admit(tool).await {
@@ -363,6 +474,25 @@ async fn run<H: Host>(
     }
 }
 
+async fn run_paid<H: Host>(
+    tool: ToolName,
+    args: &Map<String, Value>,
+    host: &H,
+) -> Result<Value, String> {
+    let input = crate::paid::parse(tool, args)?;
+    if !host.admit(tool).await {
+        return Err("Too many checks from your network. Wait a minute and try again.".to_string());
+    }
+    Ok(match input {
+        crate::paid::PaidInput::Scan(t, upload) => {
+            crate::paid::result(t, host.scan(t, upload).await?)
+        }
+        crate::paid::PaidInput::Result(t, id) => {
+            crate::paid::result(t, host.scan_result(t, &id).await?)
+        }
+    })
+}
+
 /// Validated arguments.
 enum Input {
     Domain(String),
@@ -422,6 +552,8 @@ impl Input {
                 let c = required(args, "config", kytheos_mcpcheck::MAX_INPUT_CHARS)?;
                 Ok(Input::Config(c.to_string()))
             }
+            // Paid tools are parsed in src/paid.rs and never reach here.
+            _ => Err("Unknown tool.".to_string()),
         }
     }
 }
