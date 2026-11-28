@@ -1,0 +1,7 @@
+# The checks are tested with obviously fake keys (for example AKIAIOSFODNN7EXAMPLE), on purpose.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake keys used to test the checks"
+paths = ['''crates/[^/]+/(src/tests\.rs|tests/.*)''']

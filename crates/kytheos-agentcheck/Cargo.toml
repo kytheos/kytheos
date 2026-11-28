@@ -1,0 +1,19 @@
+[package]
+name = "kytheos-agentcheck"
+version = "0.1.0"
+description = "Kytheos AI agent setup check: risky instructions, permissions, hooks, MCP servers and secrets in the files that configure AI coding and business agents, with evidence and a fix for each. Offline."
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+kytheos-core.workspace = true
+kytheos-promptcheck.workspace = true
+kytheos-mcpcheck.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

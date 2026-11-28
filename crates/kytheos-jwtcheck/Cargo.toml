@@ -1,0 +1,16 @@
+[package]
+name = "kytheos-jwtcheck"
+version = "0.1.0"
+description = "Kytheos JWT check: weaknesses in a pasted JSON Web Token (JWS or JWE), with evidence and a fix for each. Decoded locally; never verified or sent anywhere."
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+kytheos-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

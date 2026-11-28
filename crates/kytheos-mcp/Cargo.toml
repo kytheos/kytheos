@@ -1,0 +1,24 @@
+[package]
+name = "kytheos-mcp"
+version = "0.1.0"
+description = "Kytheos MCP server core: JSON-RPC, tools and Streamable HTTP rules shared by `kytheos mcp` and mcp.kytheos.com."
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+kytheos-core.workspace = true
+kytheos-domain.workspace = true
+kytheos-lookalike.workspace = true
+kytheos-guardian.workspace = true
+kytheos-promptcheck.workspace = true
+kytheos-mcpcheck.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+futures = { workspace = true, features = ["executor"] }
+
+[lints]
+workspace = true

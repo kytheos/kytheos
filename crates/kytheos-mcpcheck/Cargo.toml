@@ -1,0 +1,17 @@
+[package]
+name = "kytheos-mcpcheck"
+version = "0.1.0"
+description = "Kytheos MCP and agent config scanner: risky servers, tools and settings in MCP client configs and tool manifests, with evidence and a fix for each. Offline."
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+kytheos-core.workspace = true
+kytheos-promptcheck.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

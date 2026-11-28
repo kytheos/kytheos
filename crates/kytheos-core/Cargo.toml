@@ -1,0 +1,17 @@
+[package]
+name = "kytheos-core"
+version = "0.1.0"
+description = "Kytheos evidence model: checks, evidence, fixes and grades shared by every product."
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

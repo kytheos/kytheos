@@ -1,0 +1,21 @@
+[package]
+name = "kytheos-lookalike"
+version = "0.1.0"
+description = "Kytheos Lookalike Domain Finder: registered lookalikes of a brand domain, from public DNS."
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+kytheos-core.workspace = true
+futures.workspace = true
+idna.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+futures = { workspace = true, features = ["executor"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

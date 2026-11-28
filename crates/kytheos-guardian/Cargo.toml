@@ -1,0 +1,26 @@
+[package]
+name = "kytheos-guardian"
+version = "0.1.0"
+description = "Kytheos Guardian: plain language scam verdicts for links and messages, from evidence computed in code."
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+kytheos-core.workspace = true
+kytheos-lookalike.workspace = true
+futures.workspace = true
+idna.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+unicode-security = "0.1.2"
+unicode-script = "0.5.8"
+unicode-normalization = "0.1.25"
+
+[dev-dependencies]
+futures = { workspace = true, features = ["executor"] }
+
+[lints]
+workspace = true
