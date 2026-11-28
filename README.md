@@ -23,6 +23,7 @@ CycloneDX SBOM.
 | Command | What it checks | Network |
 | --- | --- | --- |
 | `kytheos domain-check example.com` | Email, DNS and website security of a domain | yes |
+| `kytheos headers-check <url>` | Security headers and cookies of one public page, loaded over HTTPS | yes |
 | `kytheos lookalike example.com` | Registered look-alike domains | yes |
 | `kytheos guardian link <url>` | Scam signs in a link | yes |
 | `kytheos guardian message <file or ->` | Scam signs in a message | yes |
@@ -64,7 +65,7 @@ jobs:
     runs-on: ubuntu-latest   # or macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kytheos/kytheos@v0.1.2
+      - uses: kytheos/kytheos@v0.1.3
         with:
           command: agent-check      # AGENTS.md, CLAUDE.md, rules files, agent settings, MCP
           fail-on: high
@@ -79,7 +80,7 @@ Send MCP config findings to GitHub code scanning (the job then also needs
       security-events: write
     steps:
       - uses: actions/checkout@v4
-      - uses: kytheos/kytheos@v0.1.2
+      - uses: kytheos/kytheos@v0.1.3
         with:
           command: mcp-check
           args: .mcp.json
@@ -88,7 +89,7 @@ Send MCP config findings to GitHub code scanning (the job then also needs
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `command` | required | `agent-check`, `mcp-check`, `prompt-check`, `email-header-check`, `jwt-check`, `domain-check`, `lookalike` or `guardian` |
+| `command` | required | `agent-check`, `mcp-check`, `prompt-check`, `email-header-check`, `jwt-check`, `domain-check`, `headers-check`, `lookalike` or `guardian` |
 | `args` | none | Arguments after the command, split on spaces (no quoting) |
 | `fail-on` | `high` | `info`, `low`, `medium`, `high`, `critical`, or `none` to never fail |
 | `sarif` | `false` | Write SARIF and upload it to code scanning (`prompt-check` and `mcp-check`) |

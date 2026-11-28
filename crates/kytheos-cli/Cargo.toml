@@ -1,6 +1,6 @@
 [package]
 name = "kytheos-cli"
-version = "0.1.2"
+version = "0.1.3"
 description = "Kytheos command line: run Kytheos checks from a terminal."
 edition.workspace = true
 rust-version.workspace = true
@@ -28,6 +28,7 @@ kytheos-mcp.workspace = true
 kytheos-agentcheck.workspace = true
 kytheos-emailcheck.workspace = true
 kytheos-jwtcheck.workspace = true
+kytheos-headers.workspace = true
 serde_json.workspace = true
 clap = { version = "4.6.7", features = ["derive"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }

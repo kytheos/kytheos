@@ -22,7 +22,7 @@
 #
 # Variables:
 #   KYTHEOS_COMMAND   agent-check, mcp-check, prompt-check, email-header-check, jwt-check,
-#                     domain-check, lookalike or guardian (required)
+#                     domain-check, headers-check, lookalike or guardian (required)
 #   KYTHEOS_ARGS      arguments after the command, split on spaces (default: none)
 #   KYTHEOS_FAIL_ON   info, low, medium, high, critical or none (default: high)
 #   KYTHEOS_SARIF     "true" writes kytheos.sarif (prompt-check and mcp-check); otherwise the
@@ -60,7 +60,7 @@
     - |
       set -u
       case "$KYTHEOS_COMMAND" in
-        agent-check | mcp-check | prompt-check | email-header-check | jwt-check | domain-check | lookalike | guardian) ;;
+        agent-check | mcp-check | prompt-check | email-header-check | jwt-check | domain-check | headers-check | lookalike | guardian) ;;
         *) echo "Set KYTHEOS_COMMAND to a kytheos check, for example agent-check" >&2; exit 2 ;;
       esac
       if [ "$KYTHEOS_SARIF" = "true" ]; then

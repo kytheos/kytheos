@@ -15,6 +15,7 @@
 //! kytheos agent-check AGENTS.md .claude/settings.json --json
 //! kytheos email-header-check headers.txt  (or - to read standard input)
 //! kytheos jwt-check -                     (token on standard input, kept out of shell history)
+//! kytheos headers-check example.com       (security headers and cookies of one public page)
 //! ```
 //!
 //! Every command accepts `--json`, `--no-color` and `--fail-on <severity>`; prompt-check and
@@ -38,6 +39,8 @@ use output::{exit_for, paint, print_json, status_color, worst_severity, FailOn};
 
 /// Largest body we read from a response.
 const MAX_BODY: usize = 64 * 1024;
+/// The headers check reads only headers; a small body cap keeps a huge page cheap.
+const MAX_HEADERS_BODY: usize = 16 * 1024;
 /// Larger cap for the IANA RDAP bootstrap file (about 70 KB).
 const MAX_BOOTSTRAP_BODY: usize = 512 * 1024;
 
@@ -105,6 +108,11 @@ enum Command {
         /// the token out of your shell history and process list.
         #[arg(default_value = "-")]
         token: String,
+    },
+    /// Grade the security headers and cookies of one public web page, loaded once over HTTPS.
+    HeadersCheck {
+        /// The page, for example https://example.com/login or example.com
+        url: String,
     },
     /// Run the Kytheos MCP server on standard input and output, for AI assistants and IDEs.
     Mcp {
@@ -749,7 +757,42 @@ async fn main() -> ExitCode {
         Command::EmailHeaderCheck { file } => email_header_check(&file, json, fail_on),
         Command::JwtCheck { token } => jwt_check(&token, json, fail_on),
         Command::AgentCheck { paths } => agent_check(&paths, json, fail_on),
+        Command::HeadersCheck { url } => headers_check(&url, json, fail_on).await,
     }
+}
+
+async fn headers_check(input: &str, json: bool, fail_on: Option<Severity>) -> ExitCode {
+    let parsed = match kytheos_headers::parse(input) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(output::EXIT_BAD_INPUT);
+        }
+    };
+    let (web, doh_client) = match (NativeHttp::with_cap(MAX_HEADERS_BODY), NativeHttp::new()) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => {
+            eprintln!("Could not start the HTTP client: {e}");
+            return ExitCode::from(output::EXIT_INTERNAL);
+        }
+    };
+    let dns = DohResolver::new(doh_client);
+    let r = kytheos_headers::check(&parsed, &dns, &web).await;
+    if json {
+        if let Err(code) = print_json(&r) {
+            return code;
+        }
+    } else {
+        if r.upgraded_from_http {
+            println!("\nChecked over HTTPS: {}", r.url);
+        }
+        for h in &r.redirects {
+            println!("  {} answered {} to {}", h.url, h.status, h.location);
+        }
+        print_report(&r.report);
+        println!("One GET request per address, redirects followed up to 5 times, HTTPS only.");
+    }
+    exit_for(worst_severity(&r.report.checks), fail_on)
 }
 
 fn email_header_check(file: &str, json: bool, fail_on: Option<Severity>) -> ExitCode {

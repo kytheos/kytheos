@@ -1,6 +1,6 @@
 # Kytheos GitHub Action: install the kytheos command line tool and run one check.
 #
-#   - uses: kytheos/kytheos@v0.1.2
+#   - uses: kytheos/kytheos@v0.1.3
 #     with:
 #       command: agent-check
 #
@@ -22,7 +22,7 @@ inputs:
   command:
     description: >-
       The kytheos command to run: agent-check, mcp-check, prompt-check, email-header-check,
-      jwt-check, domain-check, lookalike or guardian.
+      jwt-check, domain-check, headers-check, lookalike or guardian.
     required: true
   args:
     description: >-
@@ -56,7 +56,7 @@ inputs:
   version:
     description: >-
       Release of the CLI to install, for example v0.1.1. Default: the release this action is
-      pinned to when you use a version tag (kytheos/kytheos@v0.1.2), otherwise the latest release.
+      pinned to when you use a version tag (kytheos/kytheos@v0.1.3), otherwise the latest release.
     required: false
     default: ""
   verify:
@@ -134,9 +134,9 @@ runs:
       run: |
         set +e -uo pipefail  # the runner starts bash with -e; keep going to record the exit code
         case "$INPUT_COMMAND" in
-          agent-check | mcp-check | prompt-check | email-header-check | jwt-check | domain-check | lookalike | guardian) ;;
+          agent-check | mcp-check | prompt-check | email-header-check | jwt-check | domain-check | headers-check | lookalike | guardian) ;;
           *)
-            echo "::error::Unknown command '$INPUT_COMMAND'. Use agent-check, mcp-check, prompt-check, email-header-check, jwt-check, domain-check, lookalike or guardian."
+            echo "::error::Unknown command '$INPUT_COMMAND'. Use agent-check, mcp-check, prompt-check, email-header-check, jwt-check, domain-check, headers-check, lookalike or guardian."
             exit 2
             ;;
         esac

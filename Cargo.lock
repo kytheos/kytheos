@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "kytheos-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "clap",
  "kytheos-agentcheck",
@@ -756,6 +756,7 @@ dependencies = [
  "kytheos-domain",
  "kytheos-emailcheck",
  "kytheos-guardian",
+ "kytheos-headers",
  "kytheos-jwtcheck",
  "kytheos-lookalike",
  "kytheos-mcp",
@@ -823,6 +824,19 @@ dependencies = [
  "unicode-normalization",
  "unicode-script",
  "unicode-security",
+ "url",
+]
+
+[[package]]
+name = "kytheos-headers"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "kytheos-core",
+ "kytheos-domain",
+ "serde",
+ "serde_json",
+ "thiserror",
  "url",
 ]
 
