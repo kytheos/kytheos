@@ -417,7 +417,8 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PLAN: ${{ needs.plan.outputs.val }}
-    if: ${{ vars.RELEASES_ENABLED == 'true' && vars.PUBLISH_PACKAGES == 'true' && (!fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases) }}
+    # npm has its own switch, so Homebrew can publish before the npm token exists.
+    if: ${{ vars.RELEASES_ENABLED == 'true' && vars.PUBLISH_NPM == 'true' && (!fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases) }}
     steps:
       - name: Fetch npm packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

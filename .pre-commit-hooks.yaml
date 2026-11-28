@@ -1,0 +1,49 @@
+# pre-commit hooks for the Kytheos command line tool (https://pre-commit.com).
+#
+# Source of truth: scripts/public-cli/pre-commit-hooks.yaml in the Kytheos monorepo, exported to
+# .pre-commit-hooks.yaml in github.com/kytheos/kytheos by scripts/export-cli.sh.
+#
+# The hooks run the `kytheos` program already on your PATH (install it with
+# `brew install kytheos/tap/kytheos` or `curl -fsSL https://kytheos.com/install.sh | sh`).
+# Every check runs offline. Each hook fails on findings at or above `high`; change that with
+# `args: [--fail-on, medium]` in your .pre-commit-config.yaml.
+- id: kytheos-agent-check
+  name: Kytheos agent check
+  description: Checks AI agent files (AGENTS.md, CLAUDE.md, rules files, agent settings, hooks and MCP configs).
+  entry: kytheos agent-check
+  args: [--fail-on, high]
+  language: system
+  pass_filenames: true
+  require_serial: true
+  files: >-
+    (?x)(^|/)(
+      (AGENTS|AGENT|AGENTS\.local|AGENTS\.override|CLAUDE|CLAUDE\.local|GEMINI|SKILL|global_rules)\.md|
+      \.cursorrules|\.windsurfrules|copilot-instructions\.md|[^/]+\.instructions\.md|
+      \.mcp\.json|mcp\.json|claude_desktop_config\.json|mcp_config\.json|
+      settings\.local\.json|managed-settings\.json|cli-config\.json|
+      \.claude/settings\.json|\.vscode/settings\.json|\.gemini/settings\.json|
+      \.cursor/(cli|hooks)\.json|\.cursor/rules/[^/]+\.mdc|\.codex/config\.toml|
+      \.(windsurf|devin)/rules/[^/]+\.md|\.claude/(agents|commands)/[^/]+\.md
+    )$
+
+- id: kytheos-mcp-check
+  name: Kytheos MCP config check
+  description: Checks MCP client configs for risky servers, secrets in the file and unsafe commands.
+  entry: ci/pre-commit/each.sh mcp-check
+  args: [--fail-on, high]
+  language: script
+  pass_filenames: true
+  require_serial: true
+  files: (^|/)(\.mcp\.json|mcp\.json|claude_desktop_config\.json|mcp_config\.json)$
+
+# Opt in: system prompts have no standard file name, so set `files:` to match yours if the
+# default (file names containing "prompt", as .txt, .md or .prompt) does not fit.
+- id: kytheos-prompt-check
+  name: Kytheos system prompt check
+  description: Checks system prompt files for weaknesses such as missing refusal rules or leaked secrets.
+  entry: ci/pre-commit/each.sh prompt-check
+  args: [--fail-on, high]
+  language: script
+  pass_filenames: true
+  require_serial: true
+  files: (?i)(^|/)[^/]*prompt[^/]*\.(txt|md|prompt)$

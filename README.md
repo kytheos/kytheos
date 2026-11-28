@@ -49,9 +49,111 @@ internal error.
 
 ## In CI
 
+Every offline check runs the same in a pipeline as on your computer. Use `--fail-on` to choose
+which findings fail the build.
+
+### GitHub Actions
+
 ```yaml
-- run: kytheos agent-check --fail-on high
-- run: kytheos mcp-check .mcp.json --sarif > kytheos.sarif
+name: Kytheos
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  kytheos:
+    runs-on: ubuntu-latest   # or macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: kytheos/kytheos@v0.1.2
+        with:
+          command: agent-check      # AGENTS.md, CLAUDE.md, rules files, agent settings, MCP
+          fail-on: high
+```
+
+Send MCP config findings to GitHub code scanning (the job then also needs
+`security-events: write`):
+
+```yaml
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: kytheos/kytheos@v0.1.2
+        with:
+          command: mcp-check
+          args: .mcp.json
+          sarif: true
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `command` | required | `agent-check`, `mcp-check`, `prompt-check`, `email-header-check`, `jwt-check`, `domain-check`, `lookalike` or `guardian` |
+| `args` | none | Arguments after the command, split on spaces (no quoting) |
+| `fail-on` | `high` | `info`, `low`, `medium`, `high`, `critical`, or `none` to never fail |
+| `sarif` | `false` | Write SARIF and upload it to code scanning (`prompt-check` and `mcp-check`) |
+| `sarif-file` | `kytheos.sarif` | Where the SARIF file is written |
+| `upload-sarif` | `true` | Set to `false` to keep the SARIF file without uploading it |
+| `version` | the action's tag | CLI release to install; with `@main` or a commit, the latest release |
+| `verify` | `true` | Refuse to install unless `gh` verifies the GitHub build attestation |
+
+Outputs: `exit-code`, `sarif-file`, `version`. The action installs with
+`packaging/install/install.sh` from the same tag, so the action and the program it runs are the
+same release. It runs on Linux and macOS runners; Windows runners are not supported yet (install
+with `install.ps1` and run `kytheos` in a step). On self hosted runners without `gh`, set
+`verify: false` (the SHA-256 checksum is still checked). Pull requests from forks skip the SARIF
+upload, because their token cannot write security events. Pin by commit SHA if your policy needs
+it: `uses: kytheos/kytheos@<commit> # v0.1.1` with `version: v0.1.1`.
+
+### pre-commit
+
+Install `kytheos` first (the hooks use the program on your PATH), then add to
+`.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/kytheos/kytheos
+    rev: v0.1.1
+    hooks:
+      - id: kytheos-agent-check    # agent instruction files, settings and MCP configs
+      - id: kytheos-mcp-check      # .mcp.json, mcp.json, claude_desktop_config.json
+      - id: kytheos-prompt-check   # opt in: files with "prompt" in the name
+        files: ^prompts/.*\.txt$  # point it at your system prompts
+```
+
+Each hook fails on findings at `high` or above; change it with `args: [--fail-on, medium]`.
+
+### GitLab CI
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/kytheos/kytheos/v0.1.1/ci/gitlab/kytheos.gitlab-ci.yml
+
+kytheos-agent-check:
+  extends: .kytheos
+  variables:
+    KYTHEOS_COMMAND: agent-check
+
+kytheos-mcp-check:
+  extends: .kytheos
+  variables:
+    KYTHEOS_COMMAND: mcp-check
+    KYTHEOS_ARGS: .mcp.json
+    KYTHEOS_SARIF: "true"          # keeps kytheos.sarif as an artifact
+```
+
+Variables: `KYTHEOS_COMMAND`, `KYTHEOS_ARGS`, `KYTHEOS_FAIL_ON` (default `high`),
+`KYTHEOS_SARIF`, `KYTHEOS_VERSION` (default latest). The job keeps `kytheos.json` or
+`kytheos.sarif` as an artifact. GitLab does not read SARIF as a security report, so it is a plain
+download.
+
+### Any other CI
+
+```bash
+curl -fsSL https://kytheos.com/install.sh | KYTHEOS_VERSION=v0.1.1 sh
+export PATH="$HOME/.kytheos/bin:$PATH"
+kytheos agent-check --fail-on high
+kytheos mcp-check .mcp.json --sarif > kytheos.sarif
 ```
 
 ## Build from source

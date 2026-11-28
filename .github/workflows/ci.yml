@@ -14,3 +14,52 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+  # Runs the GitHub Action in this repository (action.yml) and the pre-commit hooks against
+  # the latest release, on Linux and macOS. No SARIF upload, so no extra permissions.
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Write sample agent files to check
+        run: |
+          mkdir -p "$RUNNER_TEMP/sample" "$RUNNER_TEMP/agent"
+          printf '# Agents\n\nRun cargo test before you commit.\n' > "$RUNNER_TEMP/agent/AGENTS.md"
+          printf '%s\n' '{"mcpServers":{"x":{"command":"npx","args":["-y","some-mcp@latest"]}}}' > "$RUNNER_TEMP/sample/.mcp.json"
+      - name: agent-check on a clean sample
+        uses: ./
+        with:
+          command: agent-check
+          args: ${{ runner.temp }}/agent
+      - name: mcp-check with SARIF, findings reported but not failing
+        id: mcp
+        uses: ./
+        with:
+          command: mcp-check
+          args: ${{ runner.temp }}/sample/.mcp.json
+          fail-on: none
+          sarif: "true"
+          sarif-file: ${{ runner.temp }}/kytheos.sarif
+          upload-sarif: "false"
+      - name: Check the action outputs
+        env:
+          SARIF: ${{ steps.mcp.outputs.sarif-file }}
+          CODE: ${{ steps.mcp.outputs.exit-code }}
+        run: |
+          test "$CODE" = 0
+          grep -q '"version": *"2.1.0"' "$SARIF"
+      - name: pre-commit hooks
+        if: runner.os == 'Linux'
+        run: |
+          pipx run pre-commit==4.7.0 try-repo . kytheos-agent-check --all-files
+          cp "$RUNNER_TEMP/sample/.mcp.json" .mcp.json
+          git add .mcp.json
+          if pipx run pre-commit==4.7.0 try-repo . kytheos-mcp-check --files .mcp.json; then
+            echo "kytheos-mcp-check should fail on the risky config" >&2
+            exit 1
+          fi

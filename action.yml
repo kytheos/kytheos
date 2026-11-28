@@ -1,0 +1,199 @@
+# Kytheos GitHub Action: install the kytheos command line tool and run one check.
+#
+#   - uses: kytheos/kytheos@v0.1.2
+#     with:
+#       command: agent-check
+#
+# Source of truth: scripts/public-cli/action.yml in the Kytheos monorepo (exported to the root of
+# github.com/kytheos/kytheos by scripts/export-cli.sh). Linux and macOS runners only.
+#
+# Permissions the calling job needs: `contents: read`, plus `security-events: write` only when
+# `sarif` is true and the results are uploaded to code scanning. Inputs are passed to the shell
+# through environment variables, never pasted into scripts, and the token is only handed to `gh`
+# to check the build attestation.
+name: Kytheos security checks
+description: Run Kytheos checks (agent setup, MCP config, system prompt and more) in CI, offline.
+author: Kytheos
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  command:
+    description: >-
+      The kytheos command to run: agent-check, mcp-check, prompt-check, email-header-check,
+      jwt-check, domain-check, lookalike or guardian.
+    required: true
+  args:
+    description: >-
+      Arguments after the command, for example a file path. Split on spaces; quotes are not
+      interpreted, so paths with spaces are not supported.
+    required: false
+    default: ""
+  fail-on:
+    description: >-
+      Fail the step when a finding is at least this severe: info, low, medium, high or critical.
+      Use none to report findings without failing.
+    required: false
+    default: high
+  sarif:
+    description: >-
+      Write SARIF 2.1.0 to sarif-file and upload it to GitHub code scanning. Only prompt-check and
+      mcp-check support SARIF. The upload needs `security-events: write`.
+    required: false
+    default: "false"
+  sarif-file:
+    description: Where to write the SARIF file when sarif is true.
+    required: false
+    default: kytheos.sarif
+  upload-sarif:
+    description: >-
+      Upload the SARIF file to code scanning when sarif is true. Set to false to only write the
+      file (for example to keep it as a build artifact). Pull requests from forks never upload,
+      because their token cannot write security events.
+    required: false
+    default: "true"
+  version:
+    description: >-
+      Release of the CLI to install, for example v0.1.1. Default: the release this action is
+      pinned to when you use a version tag (kytheos/kytheos@v0.1.2), otherwise the latest release.
+    required: false
+    default: ""
+  verify:
+    description: >-
+      Refuse to install unless the GitHub build attestation of the download verifies (uses gh,
+      which every GitHub hosted runner has). The SHA-256 checksum is always checked.
+    required: false
+    default: "true"
+  token:
+    description: Token gh uses to read the build attestation. The default job token is enough.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  exit-code:
+    description: Exit code of the check (0 nothing at or above fail-on, 1 findings, 2 bad input, 3 internal error).
+    value: ${{ steps.run.outputs.exit-code }}
+  sarif-file:
+    description: Path of the SARIF file, when sarif is true.
+    value: ${{ steps.run.outputs.sarif-file }}
+  version:
+    description: The kytheos version that ran.
+    value: ${{ steps.install.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install kytheos
+      id: install
+      shell: bash
+      env:
+        ACTION_REF: ${{ github.action_ref }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_VERIFY: ${{ inputs.verify }}
+        GH_TOKEN: ${{ inputs.token }}
+        RUNNER_OS_NAME: ${{ runner.os }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS_NAME" in
+          Linux | macOS) ;;
+          *)
+            echo "::error::The Kytheos action runs on Linux and macOS runners. On Windows, install with install.ps1 and run kytheos yourself."
+            exit 2
+            ;;
+        esac
+        version="$INPUT_VERSION"
+        if [ -z "$version" ] && [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          version="$ACTION_REF"
+        fi
+        if [ -n "$version" ] && ! [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::version must look like v0.1.1"
+          exit 2
+        fi
+        dir="${RUNNER_TEMP}/kytheos/bin"
+        export KYTHEOS_INSTALL_DIR="$dir"
+        export KYTHEOS_VERSION="$version"
+        if [ "$INPUT_VERIFY" = "true" ]; then
+          export KYTHEOS_REQUIRE_VERIFY=1
+        fi
+        sh "$GITHUB_ACTION_PATH/packaging/install/install.sh"
+        echo "$dir" >> "$GITHUB_PATH"
+        installed=$("$dir/kytheos" --version | awk '{print $2}')
+        echo "version=${installed}" >> "$GITHUB_OUTPUT"
+
+    - name: Run kytheos
+      id: run
+      shell: bash
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        NO_COLOR: "1"
+      run: |
+        set +e -uo pipefail  # the runner starts bash with -e; keep going to record the exit code
+        case "$INPUT_COMMAND" in
+          agent-check | mcp-check | prompt-check | email-header-check | jwt-check | domain-check | lookalike | guardian) ;;
+          *)
+            echo "::error::Unknown command '$INPUT_COMMAND'. Use agent-check, mcp-check, prompt-check, email-header-check, jwt-check, domain-check, lookalike or guardian."
+            exit 2
+            ;;
+        esac
+        cmd=(kytheos "$INPUT_COMMAND")
+        case "$INPUT_FAIL_ON" in
+          info | low | medium | high | critical) cmd+=(--fail-on "$INPUT_FAIL_ON") ;;
+          none | "") ;;
+          *)
+            echo "::error::fail-on must be info, low, medium, high, critical or none"
+            exit 2
+            ;;
+        esac
+        # Split args on whitespace without running them through the shell.
+        read -r -a extra <<< "$INPUT_ARGS" || true
+        cmd+=(${extra[@]+"${extra[@]}"})
+        echo "Running: ${cmd[*]}"
+        if [ "$INPUT_SARIF" = "true" ]; then
+          case "$INPUT_COMMAND" in
+            prompt-check | mcp-check) ;;
+            *)
+              echo "::error::sarif works with prompt-check and mcp-check only"
+              exit 2
+              ;;
+          esac
+          "${cmd[@]}" --sarif > "$INPUT_SARIF_FILE"
+          code=$?
+          echo "sarif-file=${INPUT_SARIF_FILE}" >> "$GITHUB_OUTPUT"
+          echo "SARIF written to ${INPUT_SARIF_FILE}"
+        else
+          "${cmd[@]}"
+          code=$?
+        fi
+        echo "exit-code=${code}" >> "$GITHUB_OUTPUT"
+        # Fail later, after the SARIF upload, so findings still reach code scanning.
+        exit 0
+
+    - name: Upload SARIF to code scanning
+      if: >-
+        inputs.sarif == 'true' && inputs.upload-sarif == 'true' &&
+        (steps.run.outputs.exit-code == '0' || steps.run.outputs.exit-code == '1') &&
+        (github.event_name != 'pull_request' ||
+        github.event.pull_request.head.repo.full_name == github.repository)
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: kytheos-${{ inputs.command }}
+
+    - name: Report result
+      shell: bash
+      env:
+        CODE: ${{ steps.run.outputs.exit-code }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        case "$CODE" in
+          0) echo "Kytheos: nothing at or above ${INPUT_FAIL_ON}." ;;
+          1) echo "::error::Kytheos found issues at or above ${INPUT_FAIL_ON}. See the log above for the evidence and the fix." ;;
+          2) echo "::error::Kytheos could not read the input (bad file, path or option)." ;;
+          *) echo "::error::Kytheos stopped with an internal error (exit code ${CODE})." ;;
+        esac
+        exit "$CODE"
