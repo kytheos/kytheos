@@ -361,7 +361,7 @@ jobs:
           for f in "${files[@]}"; do
             cosign sign-blob --yes --bundle "${f}.sigstore.json" "$f"
           done
-          gh release upload "${{ needs.plan.outputs.tag }}" ./*.sigstore.json --clobber
+          gh release upload "${{ needs.plan.outputs.tag }}" ./*.sigstore.json --clobber --repo "$GITHUB_REPOSITORY"
 
   publish-homebrew-formula:
     needs:

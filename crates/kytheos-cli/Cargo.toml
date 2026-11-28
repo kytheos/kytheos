@@ -1,6 +1,6 @@
 [package]
 name = "kytheos-cli"
-version = "0.1.0"
+version = "0.1.1"
 description = "Kytheos command line: run Kytheos checks from a terminal."
 edition.workspace = true
 rust-version.workspace = true
